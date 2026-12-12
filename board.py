@@ -1,105 +1,182 @@
 import random
+import numpy as np
+from game_ui import *
+
+
+def merge_rows(rows):
+
+    order = np.argsort(rows == 0, axis=1, kind="stable")
+
+    rows = np.take_along_axis(rows, order, axis=1)
+
+    result = np.zeros_like(rows)
+
+    index = np.arange(len(rows))
+
+    read = np.zeros(len(rows), dtype=int)
+    write = np.zeros(len(rows), dtype=int)
+
+    points = np.zeros(len(rows), dtype=np.int64)
+
+    for _ in range(4):
+
+        current = rows[index, np.minimum(read, 3)]
+
+        next_tile = rows[index, np.minimum(read + 1, 3)]
+
+        active = (read < 4) & (current != 0)
+
+        merge = active & (read < 3) & (current == next_tile)
+
+        values = np.where(merge, current * 2, current)
+
+        result[index[active], write[active]] = values[active]
+
+        points += np.where(merge, values, 0)
+
+        read += np.where(merge, 2, 1)
+
+        write += active
+
+    return result, points
+
+
+def move_boards(boards, direction):
+
+    transformed = boards
+
+    if direction in ('up', 'down'):
+        transformed = transformed.transpose(0, 2, 1)
+
+    if direction in ('right', 'down'):
+        transformed = transformed[:, :, ::-1]
+
+    rows = transformed.reshape(-1, 4)
+
+    merged, points = merge_rows(rows)
+
+    result = merged.reshape(-1, 4, 4)
+
+    points = points.reshape(-1, 4).sum(axis=1)
+
+    if direction in ('right', 'down'):
+        result = result[:, :, ::-1]
+
+    if direction in ('up', 'down'):
+        result = result.transpose(0, 2, 1)
+
+    moved = np.any(result != boards, axis=(1, 2))
+
+    return result, points, moved
+
 
 class board:
     allowed_values = [2, 4]
     weights = [0.9, 0.1]
+
     def __init__(self):
-        self.board = [[' ' for _ in range(4)] for _ in range(4)]
+        self.board = np.zeros((4, 4), dtype=np.int64)
         self.score = 0
         self.insert_random()
         self.insert_random()
 
+    def copy(self):
+        new_board = board.__new__(board)
+        new_board.board = self.board.copy()
+        new_board.score = self.score
+        return new_board
+
     def insert_random(self):
         blank_cell = self.get_random_blank()
+
         if blank_cell is None:
             return False
+
         i, j = blank_cell
-        self.board[i][j] = str(random.choices(self.allowed_values, weights=self.weights)[0])
+
+        self.board[i, j] = random.choices(
+            self.allowed_values, weights=self.weights
+        )[0]
+
         return True
 
     def get_random_blank(self):
-        blank_cells = [(i, j) for i in range(4) for j in range(4) if self.board[i][j] == ' ']
-        if not blank_cells:
+        blank_cells = np.argwhere(self.board == 0)
+
+        if len(blank_cells) == 0:
             return None
+
         return random.choice(blank_cells)
 
     def print_board(self):
-        for row in self.board:
+        for row in self.get_board():
             print('|'.join(row))
             print('-' * 7)
 
     def get_board(self):
-        return self.board
+        return np.where(
+            self.board == 0, ' ', self.board.astype(str)
+        ).tolist()
 
     def merge_line(self, line):
         return self._merge_line(line)[0]
 
     def _merge_line(self, line):
-        line = [num for num in line if num != ' ']
 
-        result = []
-        points = 0
-        i = 0
-        while i < len(line):
-            if i + 1 < len(line) and line[i] == line[i + 1]:
-                value = int(line[i]) * 2
-                result.append(str(value))
-                points += value
-                i += 2
-            else:
-                result.append(line[i])
-                i += 1
+        row = np.array([
+            0 if num == ' ' else int(num)
+            for num in line
+        ], dtype=np.int64)
 
-        result += [' '] * (4 - len(result))
-        return result, points
+        result, points = merge_rows(row.reshape(1, 4))
 
-    def move(self, direction):
+        result = [
+            str(num) if num != 0 else ' '
+            for num in result[0]
+        ]
+
+        return result, int(points[0])
+
+    def move(self, direction, spawn=True):
+
         if direction not in ('left', 'right', 'up', 'down'):
             return False
 
-        horizontal = direction in ('left', 'right')
-        indices = range(3, -1, -1) if direction in ('right', 'down') else range(4)
-        moved = False
+        result, points, moved = move_boards(
+            self.board[None, :, :], direction
+        )
 
-        for line in range(4):
-            cells = [(line, i) if horizontal else (i, line) for i in indices]
-            original = [self.board[row][column] for row, column in cells]
-            merged, points = self._merge_line(original)
-            if merged != original:
-                moved = True
-                self.score += points
-                for (row, column), value in zip(cells, merged):
-                    self.board[row][column] = value
+        if not moved[0]:
+            return False
 
-        if moved:
+        self.board = result[0]
+
+        self.score += int(points[0])
+
+        if spawn:
             self.insert_random()
-
-        return moved
-
-
-    def is_game_over(self):
-        # Check if there are any empty cells
-        for i in range(4):
-            for j in range(4):
-                if self.board[i][j] == ' ':
-                    return False
-
-        # Check if there are any adjacent cells with the same value
-        for i in range(4):
-            for j in range(4):
-                if i < 3 and self.board[i][j] == self.board[i + 1][j]:
-                    return False
-                if j < 3 and self.board[i][j] == self.board[i][j + 1]:
-                    return False
 
         return True
 
+    def is_game_over(self):
+
+        # Check if there are any empty cells
+        if np.any(self.board == 0):
+            return False
+
+        # Check if there are any adjacent cells with the same value
+        horizontal = np.any(
+            self.board[:, :-1] == self.board[:, 1:]
+        )
+
+        vertical = np.any(
+            self.board[:-1, :] == self.board[1:, :]
+        )
+
+        return not (horizontal or vertical)
+
     def win(self):
-        for i in range(4):
-            for j in range(4):
-                if self.board[i][j] == '2048':
-                    return True
-        return False
+        return bool(np.any(self.board >= 2048))
 
     def play(self):
         import keyboard
@@ -138,6 +215,7 @@ if __name__ == "__main__":
 
     parser = ArgumentParser(description="Play 2048.")
     parser.add_argument("--terminal", action="store_true", help="Use the terminal interface.")
+
     if parser.parse_args().terminal:
         board().play()
     else:

@@ -1,4 +1,5 @@
 import tkinter as tk
+from collections import deque
 
 
 BACKGROUND = "#10131f"
@@ -15,6 +16,7 @@ BOARD_SIZE = 432
 TILE_SIZE = 96
 TILE_GAP = 8
 BOARD_INSET = 12
+MOVE_DELAY_MS = 1000
 TILE_COLORS = {
     "2": ("#303952", TEXT),
     "4": ("#424c70", TEXT),
@@ -51,6 +53,7 @@ def rounded_rectangle(canvas, x, y, size, radius, color):
 class GameWindow:
     def __init__(self, root, board_factory):
         self.make_board = board_factory
+        self._pending_moves = deque()
 
         root.title("2048")
         root.configure(bg=BACKGROUND)
@@ -185,7 +188,27 @@ class GameWindow:
         self.moves.configure(text=f"{self.move_count:,}")
 
 
+def make_move(root, window, direction):
+    """Queue one direction to run after the previous move and its delay."""
+    pending_moves = window._pending_moves
+    pending_moves.append(direction)
+    if len(pending_moves) > 1:
+        return
+
+    def run_next_move():
+        window._move(pending_moves[0])
+        pending_moves.popleft()
+        if pending_moves:
+            root.after(MOVE_DELAY_MS, run_next_move)
+
+    root.after(MOVE_DELAY_MS, run_next_move)
+
+
 def launch(board_factory):
     root = tk.Tk()
-    GameWindow(root, board_factory)
+    window = GameWindow(root, board_factory)
+    make_move(root, window, "up")
+    make_move(root, window, "down")
+    make_move(root, window, "left")
+    make_move(root, window, "right")
     root.mainloop()
