@@ -1,4 +1,7 @@
 import random
+import time
+from game_ui import *
+
 
 class board:
     allowed_values = [2, 4]
@@ -53,7 +56,7 @@ class board:
         result += [' '] * (4 - len(result))
         return result, points
 
-    def move(self, direction):
+    def move(self, direction, spawn=True):
         if direction not in ('left', 'right', 'up', 'down'):
             return False
 
@@ -71,7 +74,7 @@ class board:
                 for (row, column), value in zip(cells, merged):
                     self.board[row][column] = value
 
-        if moved:
+        if moved and spawn:
             self.insert_random()
 
         return moved
