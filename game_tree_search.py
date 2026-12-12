@@ -1,141 +1,268 @@
 from board import *
-from copy import deepcopy
+import numpy as np
 
-class Node:
-    def __init__(self, state, node_type="max", move=None,
-                 probability=1.0):
-        self.state = state
-        self.node_type = node_type
-        self.move = move
-        self.probability = probability
-        self.children = []
-        self.value = None
-
-    def add_child(self, child):
-        self.children.append(child)
 
 class GameTree:
     directions = ['up', 'down', 'left', 'right']
 
-    def __init__(self, game, depth=2):
-        self.root = Node(deepcopy(game))
+    def __init__(self, game, depth=2, batch_size=4096):
+
+        if depth < 1:
+            raise ValueError("Depth must be at least 1")
+
+        if batch_size < 1:
+            raise ValueError("Batch size must be at least 1")
+
+        self.root = game.board.copy()[None, :, :]
+        self.score = np.array([game.score], dtype=np.int64)
+
+        self.allowed_values = np.array(game.allowed_values)
+        self.weights = np.array(game.weights)
+
         self.depth = depth
+        self.batch_size = batch_size
 
-    def generate_children(self, node):
+        self.move_values = {}
+        self.nodes_searched = 0
 
-        if node.node_type == "max":
+    def generate_children(self, boards):
+
+        flat = boards.reshape(-1, 16)
+
+        empty_counts = np.sum(flat == 0, axis=1)
+
+        parents, positions = np.where(flat == 0)
+
+        num_values = len(self.allowed_values)
+
+        parents = np.repeat(parents, num_values)
+
+        positions = np.repeat(positions, num_values)
+
+        children = flat[parents]
+
+        children[np.arange(len(children)), positions] = np.tile(
+            self.allowed_values, len(children) // num_values
+        )
+
+        probabilities = np.tile(
+            self.weights, len(children) // num_values
+        ) / empty_counts[parents]
+
+        return children.reshape(-1, 4, 4), probabilities, parents
+
+
+    def evaluate(self, boards, scores):
+
+        empty_cells = np.sum(boards == 0, axis=(1, 2))
+
+        max_tiles = np.max(boards, axis=(1, 2))
+
+        # Snake pattern
+        snake_weights = np.array([
+            [15, 14, 13, 12],
+            [ 8,  9, 10, 11],
+            [ 7,  6,  5,  4],
+            [ 0,  1,  2,  3]
+        ])
+
+        snake_bonus = np.sum(
+            boards * snake_weights, axis=(1, 2)
+        )
+
+        # Reward the largest tile being in the top left
+        corner_bonus = np.where(
+            boards[:, 0, 0] == max_tiles,
+            max_tiles,
+            0
+        )
+
+        # Convert tiles to logarithmic values
+        log_boards = np.log2(np.maximum(boards, 1))
+
+        # Smoothness
+        horizontal_diff = np.abs(
+            np.diff(log_boards, axis=2)
+        )
+
+        vertical_diff = np.abs(
+            np.diff(log_boards, axis=1)
+        )
+
+        horizontal_valid = (
+            (boards[:, :, :-1] != 0) &
+            (boards[:, :, 1:] != 0)
+        )
+
+        vertical_valid = (
+            (boards[:, :-1, :] != 0) &
+            (boards[:, 1:, :] != 0)
+        )
+
+        smoothness = (
+            np.sum(horizontal_diff * horizontal_valid, axis=(1, 2)) +
+            np.sum(vertical_diff * vertical_valid, axis=(1, 2))
+        )
+
+        # Possible merges
+        horizontal = (
+            (boards[:, :, :-1] == boards[:, :, 1:]) &
+            (boards[:, :, :-1] != 0)
+        )
+
+        vertical = (
+            (boards[:, :-1, :] == boards[:, 1:, :]) &
+            (boards[:, :-1, :] != 0)
+        )
+
+        merge_bonus = (
+            np.sum(horizontal, axis=(1, 2)) +
+            np.sum(vertical, axis=(1, 2))
+        )
+
+        game_over = (empty_cells == 0) & (merge_bonus == 0)
+
+        values = (
+            scores * 0.1 +
+            empty_cells * 300 +
+            snake_bonus * 0.5 +
+            corner_bonus * 3 +
+            merge_bonus * 100 -
+            smoothness * 50 -
+            game_over * 1000000
+        )
+
+        return values
+
+    def expectimax(self, boards, scores, depth, node_type):
+
+        if len(boards) == 0:
+            return np.array([], dtype=float)
+
+        # Process large groups of boards in smaller batches
+        if len(boards) > self.batch_size:
+
+            return np.concatenate([
+                self.expectimax(
+                    boards[i:i + self.batch_size],
+                    scores[i:i + self.batch_size],
+                    depth,
+                    node_type
+                )
+                for i in range(0, len(boards), self.batch_size)
+            ])
+
+        self.nodes_searched += len(boards)
+
+        if depth == 0:
+            return self.evaluate(boards, scores)
+
+        if node_type == "max":
+
+            values = np.full(len(boards), -np.inf)
+
+            has_move = np.zeros(len(boards), dtype=bool)
 
             for direction in self.directions:
 
-                new_state = deepcopy(node.state)
+                children, points, valid = move_boards(
+                    boards, direction
+                )
 
-                if new_state.move(direction, spawn=False):
-
-                    child = Node(new_state, node_type="chance", move=direction)
-
-                    node.add_child(child)
-
-        elif node.node_type == "chance":
-
-            blanks = [(i, j) for i in range(4) for j in range (4) if node.state.board[i][j] == ' ']
-
-            if not blanks:
-                child = Node(deepcopy(node.state), node_type="max")
-                node.add_child(child)
-                return
-
-            for i, j in blanks:
-
-                for value, weight in zip(node.state.allowed_values, node.state.weights):
-
-                    new_state = deepcopy(node.state)
-                    new_state.board[i][j] = str(value)
-
-                    probability = weight / len(blanks)
-
-                    child = Node(new_state, node_type="max", probability=probability)
-
-                    node.add_child(child)
-
-    def evaluate(self, state):
-
-        grid = state.board
-
-        empty_cells = sum(cell == " " for row in grid for cell in row)
-
-        max_tile = max((int(cell) for row in grid for cell in row if cell != " "), default=0)
-
-        corners = [grid[0][0], grid[0][3], grid[3][0], grid[3][3]]
-
-        corner_bonus = 0
-
-        if str(max_tile) in corners:
-            corner_bonus = max_tile * 2
-
-        merge_bonus = 0
-
-        for i in range(4):
-            for j in range(4):
-
-                if grid[i][j] == " ":
+                if not np.any(valid):
                     continue
 
-                if i < 3 and grid[i][j] == grid[i+1][j]:
-                    merge_bonus += 1
+                child_values = self.expectimax(
+                    children[valid],
+                    scores[valid] + points[valid],
+                    depth,
+                    "chance"
+                )
 
-                if j < 3 and grid[i][j] == grid[i][j+1]:
-                    merge_bonus += 1
+                values[valid] = np.maximum(
+                    values[valid], child_values
+                )
 
-        value = (state.score + empty_cells * 100 + corner_bonus + merge_bonus * 25)
+                has_move |= valid
 
-        if state.is_game_over():
-            value -= 10000
+            # Evaluate boards with no valid moves
+            if np.any(~has_move):
 
-        return value
+                values[~has_move] = self.evaluate(
+                    boards[~has_move],
+                    scores[~has_move]
+                )
 
-    def expectimax(self, node, depth):
+            return values
 
-        if depth == 0 or node.state.is_game_over():
-            node.value = self.evaluate(node.state)
-            return node.value
+        elif node_type == "chance":
 
-        if not node.children:
-            self.generate_children(node)
-
-        if not node.children:
-            node.value = self.evaluate(node.state)
-            return node.value
-
-        if node.node_type == "max":
-
-            node.value = max(
-                self.expectimax(child, depth)
-                for child in node.children
+            children, probabilities, parents = (
+                self.generate_children(boards)
             )
 
-        elif node.node_type == "chance":
-
-            node.value = sum(
-                child.probability *
-                self.expectimax(child, depth - 1)
-                for child in node.children
+            child_values = self.expectimax(
+                children,
+                scores[parents],
+                depth - 1,
+                "max"
             )
 
-        return node.value
+            values = np.bincount(
+                parents,
+                weights=probabilities * child_values,
+                minlength=len(boards)
+            )
+
+            # Handle boards without any empty cells
+            full = np.all(boards != 0, axis=(1, 2))
+
+            if np.any(full):
+
+                values[full] = self.expectimax(
+                    boards[full],
+                    scores[full],
+                    depth - 1,
+                    "max"
+                )
+
+            return values
 
     def get_best_move(self):
 
-        self.expectimax(self.root, self.depth)
+        best_move = None
+        best_value = -np.inf
 
-        if not self.root.children:
-            return None
+        self.move_values = {}
+        self.nodes_searched = 0
 
-        best_child = max(self.root.children, key=lambda child: child.value)
+        for direction in self.directions:
 
-        return best_child.move
+            children, points, valid = move_boards(
+                self.root, direction
+            )
+
+            if not valid[0]:
+                continue
+
+            value = self.expectimax(
+                children,
+                self.score + points,
+                self.depth,
+                "chance"
+            )[0]
+
+            self.move_values[direction] = value
+
+            if value > best_value:
+
+                best_value = value
+
+                best_move = direction
+
+        return best_move
 
     def print_move_values(self):
 
-        for child in self.root.children:
-            print(f"{child.move}: {child.value:.2f}")
-
+        for move, value in self.move_values.items():
+            print(f"{move}: {value:.2f}")
