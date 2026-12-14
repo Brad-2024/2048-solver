@@ -185,7 +185,8 @@ class ExpectimaxMDPSolver:
             for value in row:
                 if value == 0:
                     empty_count += 1
-                tiles.append(value)
+                else:
+                    tiles.append(value)
 
         # if there are no values in the board
         if not tiles:
