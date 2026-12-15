@@ -1,6 +1,5 @@
 import random
 import numpy as np
-from game_ui import *
 
 
 def merge_rows(rows):
@@ -208,17 +207,3 @@ class board:
             print("Congratulations! You've reached 2048!")
         else:
             print("Game Over! No more valid moves.")
-
-
-if __name__ == "__main__":
-    from argparse import ArgumentParser
-
-    parser = ArgumentParser(description="Play 2048.")
-    parser.add_argument("--terminal", action="store_true", help="Use the terminal interface.")
-
-    if parser.parse_args().terminal:
-        board().play()
-    else:
-        from game_ui import launch
-
-        launch(board)
