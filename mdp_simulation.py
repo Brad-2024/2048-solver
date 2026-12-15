@@ -1,34 +1,35 @@
-"""Run an automated 2048 game using the expectimax solver. Used AI"""
+"""Play a 2048 game using the exact MDP solver"""
 
 from argparse import ArgumentParser
 from time import perf_counter
 
-from board import board
-from mdp import ExpectimaxMDPSolver
+import numpy as np
 
+from board_mini import board
+from mdp import TARGET_TILE, solve_mdp
 
-def simulate(depth: int , max_moves: int , show_each_move: bool):
-    """Run a game and return the final board and number of moves made."""
+NUM_TEST = 100
+MAX_MOVES = 20
+SHOW_BOARD = False
+
+def simulate(max_moves: int = 20, show_boards: bool = True):
+    """Run the MDP-selected moves, optionally printing each board. Used AI"""
     if max_moves < 0:
         raise ValueError("max_moves must be non-negative")
 
-    game = board() # initialize board
-    solver = ExpectimaxMDPSolver(depth) # initialize solver
+    start_time = perf_counter()
+    game = board()
     moves_made = 0
-    solver_time = 0.0
-
-    if show_each_move:
+    if show_boards:
         print("Starting board:")
         game.print_board()
 
     while (
         moves_made < max_moves
-        and not game.win()
+        and np.max(game.board) < TARGET_TILE
         and not game.is_game_over()
     ):
-        start_time = perf_counter()
-        direction = solver.best_move(game)
-        solver_time += perf_counter() - start_time
+        win_probability, direction = solve_mdp(game)
         if direction is None:
             break
         if not game.move(direction):
@@ -37,51 +38,62 @@ def simulate(depth: int , max_moves: int , show_each_move: bool):
             )
 
         moves_made += 1
-        if show_each_move:
-            print(f"Move {moves_made}: {direction} (score: {game.score})")
+        if show_boards:
+            print(
+                f"Board after move {moves_made}: {direction} "
+                f"(win probability: {win_probability:.3f})"
+            )
             game.print_board()
 
-    if game.win():
-        result = "Reached 2048"
+    if np.max(game.board) >= TARGET_TILE:
+        result = f"Reached tile {TARGET_TILE}"
     elif game.is_game_over():
         result = "Game over"
     else:
         result = f"Stopped at the {max_moves}-move limit"
 
-    if not show_each_move:
-        game.print_board()
-    print(f"{result} after {moves_made} moves. Final score: {game.score}")
-    print(f"Solver time: {solver_time:.3f} seconds")
-    return game, moves_made
+    elapsed_time = perf_counter() - start_time
+    # print(f"{result} after {moves_made} moves. Final score: {game.score}")
+    # print(f"Elapsed time: {elapsed_time:.3f} seconds")
+    return game, moves_made, elapsed_time
 
+
+def evaluate(max_moves: int, show_boards: bool):
+    """Evaluate the MDP using a number of simulations"""
+    games = []
+    moves = []
+    times = []
+    scores = []
+    win_count = 0
+
+    print(f"Evaluating {NUM_TEST} simulations...")
+    for i in range(NUM_TEST):
+        game, moves_made, elapsed_time = simulate(max_moves, show_boards)
+        games.append(game)
+        moves.append(moves_made)
+        scores.append(game.score)
+        times.append(elapsed_time)
+
+    for game in games:
+        if game.win():
+            win_count = win_count + 1
+
+    avg_time = sum(times) / NUM_TEST
+    avg_score = sum(scores) / NUM_TEST
+    avg_moves = sum(moves) / NUM_TEST
+    win_rate = win_count / NUM_TEST
+    print(f"Average Time: {avg_time} Average Score: {avg_score} Average Moves: {avg_moves}")
+    print(f"win Rate: {win_rate}")
+
+    print("--------Data--------")
+    print(f"Times: {times}\n")
+    print(f"Scores: {scores}\n")
+    print(f"Moves: {moves}\n")
+    
+    return moves, times, scores
 
 def main():
-    parser = ArgumentParser(description="Simulate a 2048 game with expectimax.")
-    parser.add_argument(
-        "--depth",
-        type=int,
-        default=3,
-        help="number of player moves searched (default: 3)",
-    )
-    parser.add_argument(
-        "--max-moves",
-        type=int,
-        default=1000,
-        help="stop after this many moves (default: 1000)",
-    )
-    parser.add_argument(
-        "--quiet",
-        action="store_true",
-        help="print only the final board and result",
-    )
-    args = parser.parse_args()
-
-    print(f"depth: {args.depth} max_moves: {args.max_moves} show_moves: {not args.quiet}")
-    simulate(
-        depth=args.depth,
-        max_moves=args.max_moves,
-        show_each_move=not args.quiet,
-    )
+    evaluate(MAX_MOVES, SHOW_BOARD)
 
 
 if __name__ == "__main__":
