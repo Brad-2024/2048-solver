@@ -117,25 +117,6 @@ class board:
             self.board == 0, ' ', self.board.astype(str)
         ).tolist()
 
-    def merge_line(self, line):
-        return self._merge_line(line)[0]
-
-    def _merge_line(self, line):
-
-        row = np.array([
-            0 if num == ' ' else int(num)
-            for num in line
-        ], dtype=np.int64)
-
-        result, points = merge_rows(row.reshape(1, 4))
-
-        result = [
-            str(num) if num != 0 else ' '
-            for num in result[0]
-        ]
-
-        return result, int(points[0])
-
     def move(self, direction, spawn=True):
 
         if direction not in ('left', 'right', 'up', 'down'):
